@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <emulibc.h>
+
 #include "RetroEngine.hpp"
 
 #include "rsdk-driver.h"
@@ -50,7 +52,6 @@ struct Driver
 	uint8_t keys[SDL_NUM_SCANCODES];
 
 	uint64_t frames;
-	int render;
 	int read;
 
 	SDL_AudioCallback audio_cb;
@@ -58,11 +59,18 @@ struct Driver
 	int16_t audio[RSDK_AUDIO_SAMPLES * 2];
 	int audio_frames;
 
-	uint32_t video[RSDK_VIDEO_MAX_WIDTH * RSDK_VIDEO_MAX_HEIGHT];
 	int video_w, video_h;
 };
 
 Driver g;
+
+/* The picture handed out is in no savestate (ECL_INVISIBLE). A Turbo
+ * seek runs frames without drawing them and stores states on the way;
+ * each must be the same bytes as a state stored after the same frames
+ * drawn. Every frame drawn writes the whole picture again and nothing
+ * reads it back, so it is only output. Its size stays in the state and
+ * is set on every frame, drawn or not. */
+ECL_INVISIBLE uint32_t g_video[RSDK_VIDEO_MAX_WIDTH * RSDK_VIDEO_MAX_HEIGHT];
 
 /* the scancode settings.ini maps to each button (rsdk-files.c write_ini) */
 const int k_scancodes[RSDK_BTN_COUNT] = {
@@ -91,7 +99,7 @@ void read_screen(int render)
 		g.video_w = W;
 		g.video_h = h * 2;
 		if (!render) return;
-		uint32_t *out = g.video;
+		uint32_t *out = g_video;
 		for (int y = 0; y < h / 2 + 12; y++, out += W * 2)
 			for (int x = 0; x < w; x++)
 			{
@@ -109,7 +117,7 @@ void read_screen(int render)
 	if (!render) return;
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < w; x++)
-			g.video[y * w + x] = rgb565(fb[y * GFX_LINESIZE + x]);
+			g_video[y * w + x] = rgb565(fb[y * GFX_LINESIZE + x]);
 }
 
 } // namespace
@@ -133,7 +141,7 @@ void gamestate_from_game(void);
 
 int rsdkdrv_init(char *err, int errsize)
 {
-	for (int i = 0; i < RSDK_VIDEO_MAX_WIDTH * RSDK_VIDEO_MAX_HEIGHT; i++) g.video[i] = 0xFF000000u;
+	for (int i = 0; i < RSDK_VIDEO_MAX_WIDTH * RSDK_VIDEO_MAX_HEIGHT; i++) g_video[i] = 0xFF000000u;
 	rsdk_settings_read(&g.settings);
 	if (g.settings.screen_width < 320 || g.settings.screen_width > 424)
 	{
@@ -157,7 +165,6 @@ int rsdkdrv_init(char *err, int errsize)
 		snprintf(err, (size_t)errsize, "error.engine_did_not_open_its");
 		return 0;
 	}
-	g.render = 1;
 	g.init_done = 1;
 	gamestate_from_game();
 	return 1;
@@ -193,7 +200,6 @@ void gamestate_to_game(void);
 
 void rsdkdrv_frame(int render)
 {
-	g.render = render;
 	g.audio_frames = 0;
 	if (!Engine.running) return;
 	for (int i = 0; i < RSDK_BTN_COUNT; i++) g.keys[k_scancodes[i]] = g.held[i];
@@ -216,7 +222,7 @@ const uint32_t *rsdkdrv_video(int *w, int *h)
 {
 	*w = g.video_w;
 	*h = g.video_h;
-	return g.video;
+	return g_video;
 }
 
 const int16_t *rsdkdrv_audio(int *samples)

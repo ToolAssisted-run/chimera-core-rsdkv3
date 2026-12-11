@@ -136,6 +136,30 @@ on, not with it off; native = sandbox). Each failed with its part taken
 out. The sandbox runner now mounts a .bin file the slots file names (its
 own outputs end in .bin too). Frontend tests 9/0 (9 bindings).
 
+## The picture handed out is in no state (2026-12-11, Chimera's turbo states check)
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. The picture handed
+out (`video` in the driver's `g`) and a copy of the drawing switch
+(`render`, which nothing read) were in memory a state holds, so a state
+stored on such a frame held the last picture drawn before the seek, while
+one stored on the same frame played normally held that frame's picture. The
+machine was the same, but the states were not the same bytes, and TAStudio's
+state history check reported them as bad. Every frame drawn writes the whole
+picture again and nothing reads it back, so the picture is now `g_video`,
+`ECL_INVISIBLE`, and the unused copy of the switch is gone. The picture's
+size stays in the state and is set on every frame, drawn or not, as before.
+A state at frame 90 of the test movie, every frame drawn, went from
+3,847,736 to 3,425,850 bytes.
+
+The owner decided that every core's test script runs Chimera's check for
+this (user-decided, 2026-12-10): `engine:turbo-states` in
+`tests/run-frontend.sh` plays the test movie's project and compares the
+states at frames 30, 60 and 90 stored drawn and not drawn (`chimera-run
+--check-turbo-states`, under a second). Before the change it named `g +
+0x240` (the switch) and `g + 0xdd8` (the picture); with `g_video` put back
+into the state, broken on purpose, it failed and named `g_video`.
+
 ## Not done
 
 - The Steam release's data and videos: not tried (no copy here).
